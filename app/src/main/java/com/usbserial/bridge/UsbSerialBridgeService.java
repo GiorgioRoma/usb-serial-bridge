@@ -127,7 +127,7 @@ public class UsbSerialBridgeService extends Service {
     public void onCreate() {
         super.onCreate();
         usbManager = (UsbManager) getSystemService(Context.USB_SERVICE);
-        Log.i(TAG, "Bridge service created");
+        Log.i(TAG, "Bridge service created: " + BuildConfig.VERSION_NAME + " build " + BuildConfig.VERSION_CODE);
     }
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {

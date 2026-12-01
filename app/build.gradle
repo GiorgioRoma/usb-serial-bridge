@@ -10,8 +10,12 @@ android {
         applicationId 'com.usbserial.bridge'
         minSdk 21
         targetSdk 34
-        versionCode 1
-        versionName '1.0'
+        versionCode (1000 + (System.getenv("GITHUB_RUN_NUMBER") ?: "0").toInteger())
+        versionName '1.0.2'
+    }
+
+    buildFeatures {
+        buildConfig true
     }
 
     buildTypes {

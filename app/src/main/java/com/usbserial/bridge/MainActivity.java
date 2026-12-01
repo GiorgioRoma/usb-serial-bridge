@@ -20,8 +20,8 @@ import androidx.localbroadcastmanager.content.LocalBroadcastManager;
  * Shows connection status and allows starting/stopping the bridge service.
  *
  * In Termux/Proot environments, connect to the bridge with:
- *   socat UNIX-CONNECT:@usb_serial_bridge STDIO
- * or use a helper script that connects to the abstract local socket.
+ *   socat - TCP:127.0.0.1:5000
+ * The TCP endpoint is local to the tablet.
  */
 public class MainActivity extends AppCompatActivity {
 
@@ -55,7 +55,7 @@ public class MainActivity extends AppCompatActivity {
 
         // Title
         TextView title = new TextView(this);
-        title.setText("USB Serial Bridge");
+        title.setText("USB Serial Bridge " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")");
         title.setTextSize(22);
         title.setTextAlignment(TextView.TEXT_ALIGNMENT_CENTER);
         title.setPadding(0, 0, 0, 16);
@@ -117,6 +117,7 @@ public class MainActivity extends AppCompatActivity {
         root.addView(scrollView);
 
         setContentView(root);
+        log("Version " + BuildConfig.VERSION_NAME + " build " + BuildConfig.VERSION_CODE);
 
         // Register for status broadcasts
         LocalBroadcastManager.getInstance(this).registerReceiver(
