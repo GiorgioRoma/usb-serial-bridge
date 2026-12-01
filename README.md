@@ -199,3 +199,6 @@ MIT — see [LICENSE](LICENSE).
 - [mik3y/usb-serial-for-android](https://github.com/mik3y/usb-serial-for-android) — the USB serial driver library this app is built on
 - [tmrisdaone/ch341pardemo-bridge](https://github.com/tmrisdaone/ch341pardemo-bridge) — the original CH341 bridge app that inspired this project
 - Termux team for showing that `LocalServerSocket` is a viable IPC surface on Android
+
+## Version 1.0.3
+Starts on BOOT_COMPLETED after unlock, unless explicitly stopped. Uses connectedDevice foreground service and preserves baud rate. USB permission may require user interaction after reboot. Status logs are stored in private app files (bridge.log, bridge.previous.log). Existing USB hotplug handling remains in place. Android vendor battery/autostart restrictions may require manual configuration.

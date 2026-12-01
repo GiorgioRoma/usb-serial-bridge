@@ -77,7 +77,8 @@ public class UsbSerialBridgeService extends Service {
             boolean granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
             Log.i(TAG, "USB permission " + (granted ? "granted" : "denied")
                     + " for " + (device != null ? device.getDeviceName() : "null"));
-            if (granted && device != null) {
+            if (device == null || usbDevice == null || device.getDeviceId() != usbDevice.getDeviceId()) return;
+            if (granted && usbManager.hasPermission(device)) {
                 openSerialDevice(device);
             } else {
                 broadcastStatus("permission_denied", "USB permission denied");
@@ -103,7 +104,8 @@ public class UsbSerialBridgeService extends Service {
                 if (driver != null) {
                     serialDriver = driver;
                     usbDevice = device;
-                    requestPermission(device);
+                    if (usbManager.hasPermission(device)) openSerialDevice(device);
+                    else requestPermission(device);
                 } else {
                     Log.w(TAG, "No USB serial driver for attached device");
                     broadcastStatus("unsupported_device", "No driver for " + formatVidPid(device));
@@ -131,19 +133,24 @@ public class UsbSerialBridgeService extends Service {
     }
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent == null) return START_STICKY;
+        if (intent == null) {
+            intent = new Intent(ACTION_START);
+        }
         String action = intent.getAction();
+        baudRate = getSharedPreferences("bridge", 0).getInt("baud", DEFAULT_BAUD_RATE);
         Log.i(TAG, "onStartCommand: " + action);
         if (intent.hasExtra(EXTRA_BAUD)) {
             baudRate = intent.getIntExtra(EXTRA_BAUD, DEFAULT_BAUD_RATE);
         }
         if (ACTION_STOP.equals(action)) {
+            getSharedPreferences("bridge", 0).edit().putBoolean("enabled", false).apply();
             stopBridge();
             stopSelf();
             return START_NOT_STICKY;
         }
         try {
-            startForegroundService();
+            getSharedPreferences("bridge", 0).edit().putBoolean("enabled", true).putInt("baud", baudRate).apply();
+            if (!receiversRegistered) startForegroundService();
             startBridge();
         } catch (RuntimeException e) {
             Log.e(TAG, "Bridge startup failed", e);
@@ -415,5 +422,16 @@ public class UsbSerialBridgeService extends Service {
         androidx.localbroadcastmanager.content.LocalBroadcastManager.getInstance(this)
                 .sendBroadcast(intent);
         Log.i(TAG, "Status: " + status + " - " + message);
+        try {
+            java.io.File file = new java.io.File(getFilesDir(), "bridge.log");
+            if (file.length() > 262144) {
+                java.io.File previous = new java.io.File(getFilesDir(), "bridge.previous.log");
+                previous.delete();
+                file.renameTo(previous);
+            }
+            try (java.io.FileWriter writer = new java.io.FileWriter(file, true)) {
+                writer.write(new java.util.Date() + " " + status + " - " + message + "\n");
+            }
+        } catch (IOException e) { Log.w(TAG, "Diagnostic log failed", e); }
     }
 }

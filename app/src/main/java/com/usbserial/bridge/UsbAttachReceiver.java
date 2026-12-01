@@ -18,6 +18,12 @@ public class UsbAttachReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
+        if (Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
+            if (context.getSharedPreferences("bridge", 0).getBoolean("enabled", true)) {
+                launch(context);
+            }
+            return;
+        }
         if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(intent.getAction())) {
             UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
             if (device != null) {
@@ -25,14 +31,19 @@ public class UsbAttachReceiver extends BroadcastReceiver {
                         + " PID=0x" + Integer.toHexString(device.getProductId()));
 
                 // Automatically start the bridge service when a device is plugged in
-                Intent serviceIntent = new Intent(context, UsbSerialBridgeService.class);
-                serviceIntent.setAction(UsbSerialBridgeService.ACTION_START);
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                    context.startForegroundService(serviceIntent);
-                } else {
-                    context.startService(serviceIntent);
-                }
+                if (context.getSharedPreferences("bridge", 0).getBoolean("enabled", true)) launch(context);
             }
+        }
+    }
+
+    private void launch(Context context) {
+        Intent serviceIntent = new Intent(context, UsbSerialBridgeService.class);
+        serviceIntent.setAction(UsbSerialBridgeService.ACTION_START);
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 26) context.startForegroundService(serviceIntent);
+            else context.startService(serviceIntent);
+        } catch (RuntimeException e) {
+            Log.e(TAG, "Automatic start blocked", e);
         }
     }
 }
