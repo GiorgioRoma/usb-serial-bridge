@@ -8,8 +8,9 @@ import android.content.IntentFilter;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbDeviceConnection;
 import android.hardware.usb.UsbManager;
-import android.net.LocalServerSocket;
-import android.net.LocalSocket;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.InetSocketAddress;
 import android.os.Build;
 import android.os.IBinder;
 import android.util.Log;
@@ -27,15 +28,15 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 /**
- * Foreground service that bridges USB serial devices to a local Unix socket.
+ * Foreground service that bridges USB serial devices to a loopback TCP socket.
  * <p>
  * Uses the usb-serial-for-android library (mik3y) to detect and communicate
  * with USB serial adapters (CDC/ACM, FTDI, CP210x, CH340/CH341, PL2303, etc.)
- * and exposes them over a LocalServerSocket so that processes running under
- * Termux/Proot can access the serial port via the abstract local socket.
+ * and exposes them over a TCP ServerSocket so that processes running under
+ * Termux/Proot can access the serial port via the loopback TCP socket.
  * <p>
  * Connection from Termux:
- *   socat UNIX-CONNECT:@usb_serial_bridge STDIO
+ *   socat - TCP:127.0.0.1:5000
  */
 public class UsbSerialBridgeService extends Service {
     private static final String TAG = "UsbSerialBridge";
@@ -61,9 +62,10 @@ public class UsbSerialBridgeService extends Service {
     private UsbDeviceConnection usbConnection;
     private UsbDevice usbDevice;
     private int baudRate = DEFAULT_BAUD_RATE;
-    private LocalServerSocket localSocket;
+    private volatile ServerSocket localSocket;
+    public static final int TCP_PORT = 5000;
     private ExecutorService ioPool = Executors.newCachedThreadPool();
-    private final AtomicReference<LocalSocket> activeClient = new AtomicReference<>(null);
+    private final AtomicReference<Socket> activeClient = new AtomicReference<>(null);
     private boolean receiversRegistered;
     private final AtomicBoolean running = new AtomicBoolean(false);
     // ── Broadcast Receivers ────────────────────────────────────────────
@@ -113,6 +115,7 @@ public class UsbSerialBridgeService extends Service {
                 if (usbDevice != null && usbDevice.getDeviceId() == device.getDeviceId()) {
                     Log.w(TAG, "USB device detached: " + formatVidPid(device));
                     broadcastStatus("disconnected", "Device unplugged");
+                    closeLocalSockets();
                     closeSerialPort();
                     updateNotification("Disconnected - device removed");
                 }
@@ -295,48 +298,49 @@ public class UsbSerialBridgeService extends Service {
     }
     // ── Local Socket Server ───────────────────────────────────────────
     private void startLocalSocketServer() {
+        closeLocalSockets();
+        ServerSocket server = null;
         try {
-            localSocket = new LocalServerSocket(LOCAL_SOCKET_NAME);
-            Log.i(TAG, "Local socket listening on: @" + LOCAL_SOCKET_NAME);
-            broadcastStatus("listening", "Bridge ready on @" + LOCAL_SOCKET_NAME);
-            ioPool.submit(this::acceptLoop);
+            server = new ServerSocket();
+            server.setReuseAddress(true);
+            server.bind(new InetSocketAddress("127.0.0.1", TCP_PORT));
+            localSocket = server;
+            final ServerSocket listener = server;
+            Log.i(TAG, "TCP listening on 127.0.0.1:" + TCP_PORT);
+            broadcastStatus("listening", "Bridge ready on 127.0.0.1:" + TCP_PORT);
+            ioPool.submit(() -> acceptLoop(listener));
         } catch (IOException e) {
-            Log.e(TAG, "Failed to create local socket server", e);
+            if (server != null) try { server.close(); } catch (IOException ignored) {}
+            localSocket = null;
+            Log.e(TAG, "Failed to create TCP server", e);
             broadcastStatus("error", "Failed to create bridge socket: " + e.getMessage());
         }
     }
     private void closeLocalSockets() {
-        LocalSocket client = activeClient.getAndSet(null);
+        ServerSocket server = localSocket;
+        localSocket = null;
+        if (server != null) try { server.close(); } catch (IOException ignored) {}
+        Socket client = activeClient.getAndSet(null);
         if (client != null) try { client.close(); } catch (IOException ignored) {}
-        try {
-            if (localSocket != null) {
-                localSocket.close();
-                localSocket = null;
-            }
-        } catch (IOException e) {
-            Log.w(TAG, "Error closing local socket", e);
-        }
     }
-    private void acceptLoop() {
-        Log.i(TAG, "Accept loop started");
-        while (running.get() && localSocket != null) {
+    private void acceptLoop(ServerSocket server) {
+        while (running.get() && localSocket == server && !server.isClosed()) {
             try {
-                LocalSocket client = localSocket.accept();
-                Log.d(TAG, "Client connected");
-                if (!activeClient.compareAndSet(null, client)) {
+                Socket client = server.accept();
+                client.setTcpNoDelay(true);
+                if (localSocket != server || !running.get() || !activeClient.compareAndSet(null, client)) {
                     client.close();
                     continue;
                 }
                 ioPool.submit(() -> handleClient(client));
             } catch (IOException e) {
-                if (running.get()) {
-                    Log.e(TAG, "Accept error", e);
-                }
+                if (!server.isClosed()) Log.e(TAG, "Accept error", e);
+                break;
             }
         }
     }
     // ── Client Handler ────────────────────────────────────────────────
-    private void handleClient(LocalSocket client) {
+    private void handleClient(Socket client) {
         String clientLabel = "client@" + Integer.toHexString(System.identityHashCode(client));
         Log.d(TAG, "Handling " + clientLabel);
         try {
